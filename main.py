@@ -11,6 +11,7 @@ from services import WorkshopService
 
 
 def input_int(prompt: str, allow_empty: bool = False) -> Optional[int]:
+    """Безпечне зчитування цілого числа з консолі."""
     while True:
         raw = input(prompt).strip()
         if allow_empty and raw == "":
@@ -22,6 +23,7 @@ def input_int(prompt: str, allow_empty: bool = False) -> Optional[int]:
 
 
 def input_float(prompt: str, allow_empty: bool = False) -> Optional[float]:
+    """Безпечне зчитування дробового числа з консолі."""
     while True:
         raw = input(prompt).strip().replace(",", ".")
         if allow_empty and raw == "":
@@ -33,6 +35,7 @@ def input_float(prompt: str, allow_empty: bool = False) -> Optional[float]:
 
 
 def input_bool(prompt: str, allow_empty: bool = False) -> Optional[bool]:
+    """Зчитування логічного вибору (1 — Так, 0 — Ні)."""
     while True:
         raw = input(prompt).strip().lower()
         if allow_empty and raw == "":
@@ -45,16 +48,17 @@ def input_bool(prompt: str, allow_empty: bool = False) -> Optional[bool]:
 
 
 def confirm_action(prompt: str) -> bool:
+    """Підтвердження критичної операції (видалення)."""
     answer = input(f"{prompt} (введіть 'так' або 'y' для підтвердження): ").strip().lower()
     return answer in {"так", "y", "yes"}
 
 
 def print_menu() -> None:
-    print("\n" + "=" * 68)
+    print("\n" + "=" * 70)
     print("МАЙСТЕРНЯ ВИГОТОВЛЕННЯ КЛЮЧІВ — ГОЛОВНЕ МЕНЮ (Варіант № 20)")
-    print("=" * 68)
+    print("=" * 70)
     print("1. Зареєструвати нового клієнта")
-    print("2. Переглянути список клієнтів")
+    print("2. Переглянути список клієнтів (та пошук за ПІБ/телефоном)")
     print("3. Додати тип ключа до каталогу")
     print("4. Переглянути каталог типів ключів")
     print("5. Оформити нове замовлення")
@@ -62,12 +66,14 @@ def print_menu() -> None:
     print("7. Змінити статус замовлення (В роботу / Готово / Видати / Скасувати)")
     print("8. Переглянути історію статусів замовлення та статистику майстерні")
     print("9. Редагування та видалення даних (Клієнт / Ключ / Замовлення)")
+    print("10. Пошук, фільтрація та сортування замовлень (SQL)")
+    print("11. Заповнити БД демонстраційними даними (8 замовлень)")
     print("0. Вихід із програми")
-    print("-" * 68)
+    print("-" * 70)
 
 
 def handle_register_client(service: WorkshopService) -> None:
-    print("\n--- Реєстрація нового клієнта ---")
+    print("\n Реєстрація нового клієнта ")
     full_name = input("Введіть ПІБ клієнта: ").strip()
     phone = input("Введіть номер телефону: ").strip()
     is_regular = input_bool("Постійний клієнт? (1 - Так, 0 - Ні): ")
@@ -76,17 +82,18 @@ def handle_register_client(service: WorkshopService) -> None:
 
 
 def handle_list_clients(service: WorkshopService) -> None:
-    print("\n--- Список клієнтів майстерні ---")
-    clients = service.list_clients()
+    print("\n Список клієнтів майстерні ")
+    query = input("Введіть текст для пошуку за ПІБ/телефоном (або Enter для всіх): ").strip()
+    clients = service.search_clients(query) if query else service.list_clients()
     if not clients:
-        print("Список клієнтів порожній.")
+        print("Клієнтів за вашим запитом не знайдено." if query else "Список клієнтів порожній.")
         return
     for client in clients:
         print(client)
 
 
 def handle_add_key_type(service: WorkshopService) -> None:
-    print("\n--- Додавання типу ключа до каталогу ---")
+    print("\n Додавання типу ключа до каталогу ")
     name = input("Назва типу ключа (напр., Англійський, Сувальдний): ").strip()
     complexity = input_int("Рівень складності (1 - Простий, 2 - Середній, 3 - Складний): ")
     base_price = input_float("Базова ціна за 1 ключ (грн): ")
@@ -101,7 +108,7 @@ def handle_add_key_type(service: WorkshopService) -> None:
 
 
 def handle_list_key_types(service: WorkshopService) -> None:
-    print("\n--- Каталог типів ключів ---")
+    print("\n Каталог типів ключів ")
     key_types = service.list_key_types()
     if not key_types:
         print("Каталог типів ключів порожній.")
@@ -111,7 +118,7 @@ def handle_list_key_types(service: WorkshopService) -> None:
 
 
 def handle_create_order(service: WorkshopService) -> None:
-    print("\n--- Оформлення нового замовлення ---")
+    print("\n Оформлення нового замовлення ")
     if not service.list_clients() or not service.list_key_types():
         print("Неможливо оформити замовлення: спочатку додайте хоча б одного клієнта та тип ключа.")
         return
@@ -134,7 +141,7 @@ def handle_create_order(service: WorkshopService) -> None:
 
 
 def handle_view_orders(service: WorkshopService) -> None:
-    print("\n--- Список замовлень ---")
+    print("\n Список замовлень ")
     orders = service.list_orders()
     if not orders:
         print("Список замовлень порожній.")
@@ -160,7 +167,7 @@ def handle_view_orders(service: WorkshopService) -> None:
     print(f"Кількість:   {order.quantity} шт.")
     print(f"Терміново:   {'Так' if order.is_urgent else 'Ні'}")
     print(f"Вартість:    {order.total_price:.2f} грн")
-    print(f"Статус:      {order.STATUS_LABELS.get(order.status, order.status)}")
+    print(f"Статус:      {order.status_text()}")
     print(f"Створено:    {order.created_at}")
     print(f"Примітка:    {order.notes or 'відсутня'}")
     print("Журнал етапів:")
@@ -170,7 +177,7 @@ def handle_view_orders(service: WorkshopService) -> None:
 
 
 def handle_change_order_status(service: WorkshopService) -> None:
-    print("\n--- Зміна статусу виконання замовлення ---")
+    print("\n Зміна статусу виконання замовлення ")
     order_id = int(input_int("Введіть ID замовлення: "))
     details = service.get_order_details(order_id)
     if not details:
@@ -178,7 +185,7 @@ def handle_change_order_status(service: WorkshopService) -> None:
         return
 
     order, _, _, _ = details
-    print(f"Поточний стан: {order.STATUS_LABELS.get(order.status, order.status)}")
+    print(f"Поточний стан: {order.status_text()}")
     allowed = sorted(Order.ALLOWED_TRANSITIONS.get(order.status, set()))
     if not allowed:
         print("Замовлення перебуває у термінальному стані та не може бути змінене.")
@@ -189,13 +196,13 @@ def handle_change_order_status(service: WorkshopService) -> None:
     comment = input("Коментар до операції (необов'язково): ").strip()
 
     updated, promoted = service.change_order_status(order_id, new_status, comment)
-    print(f"Статус оновлено! Новий стан: {updated.STATUS_LABELS[updated.status]}")
+    print(f"Статус оновлено! Новий стан: {updated.status_text()}")
     if promoted:
         print("Бонус програми лояльності: клієнт виконав 3 замовлення та отримав статус ПОСТІЙНОГО (-10%)!")
 
 
 def handle_history_and_stats(service: WorkshopService) -> None:
-    print("\n--- Статистика майстерні та журнал статусів ---")
+    print("\n Статистика майстерні та журнал статусів ")
     stats = service.get_statistics()
     print(f"Усього замовлень у системі: {stats['total_orders']}")
     print(f"Виручка за виконаними (COMPLETED): {stats['completed_revenue']:.2f} грн")
@@ -216,7 +223,7 @@ def handle_history_and_stats(service: WorkshopService) -> None:
 
 
 def handle_crud_menu(service: WorkshopService) -> None:
-    print("\n--- Редагування та видалення даних ---")
+    print("\n Редагування та видалення даних ")
     print("1. Редагувати клієнта")
     print("2. Видалити клієнта")
     print("3. Редагувати тип ключа")
@@ -278,42 +285,66 @@ def handle_crud_menu(service: WorkshopService) -> None:
             print("Видалення скасовано.")
 
 
+def handle_search_orders(service: WorkshopService) -> None:
+    print("\n Пошук, фільтрація та сортування замовлень ")
+    status = input("Фільтр за статусом (NEW, IN_PROGRESS, READY, COMPLETED, CANCELLED або Enter — усі): ").strip()
+    client_query = input("Пошук за ПІБ клієнта або приміткою (або Enter — без фільтра): ").strip()
+    print("Варіанти сортування: id_asc, id_desc, price_asc, price_desc, date_desc")
+    sort_by = input("Оберіть сортування (за замовчуванням id_asc): ").strip() or "id_asc"
+
+    results = service.search_orders(status=status or None, client_query=client_query or None, sort_by=sort_by)
+    if not results:
+        print("За заданими критеріями замовлень не знайдено.")
+        return
+    print(f"\nЗнайдено замовлень: {len(results)}")
+    for order in results:
+        print(order)
+
+
 def main() -> None:
     db_manager = DatabaseManager("workshop.db")
     service = WorkshopService(db_manager)
 
-    while True:
-        print_menu()
-        choice = input("Оберіть пункт меню (0–9): ").strip()
+    try:
+        while True:
+            print_menu()
+            choice = input("Оберіть пункт меню (0–11): ").strip()
 
-        try:
-            if choice == "0":
-                print("Роботу програми завершено. Дані збережено у workshop.db.")
-                break
-            elif choice == "1":
-                handle_register_client(service)
-            elif choice == "2":
-                handle_list_clients(service)
-            elif choice == "3":
-                handle_add_key_type(service)
-            elif choice == "4":
-                handle_list_key_types(service)
-            elif choice == "5":
-                handle_create_order(service)
-            elif choice == "6":
-                handle_view_orders(service)
-            elif choice == "7":
-                handle_change_order_status(service)
-            elif choice == "8":
-                handle_history_and_stats(service)
-            elif choice == "9":
-                handle_crud_menu(service)
-            else:
-                print("Помилка: неправильний пункт меню. Введіть число від 0 до 9.")
-        except ValueError as err:
-            print(f"Помилка бізнес-правила або вводу: {err}")
-        except Exception as err:
-            print(f"Непередбачена помилка: {err}")
+            try:
+                if choice == "0":
+                    print("Роботу програми завершено. Усі зміни збережено у workshop.db.")
+                    break
+                elif choice == "1":
+                    handle_register_client(service)
+                elif choice == "2":
+                    handle_list_clients(service)
+                elif choice == "3":
+                    handle_add_key_type(service)
+                elif choice == "4":
+                    handle_list_key_types(service)
+                elif choice == "5":
+                    handle_create_order(service)
+                elif choice == "6":
+                    handle_view_orders(service)
+                elif choice == "7":
+                    handle_change_order_status(service)
+                elif choice == "8":
+                    handle_history_and_stats(service)
+                elif choice == "9":
+                    handle_crud_menu(service)
+                elif choice == "10":
+                    handle_search_orders(service)
+                elif choice == "11":
+                    count = service.seed_demo_data()
+                    print(f"Успішно додано 4 клієнтів, 4 типи ключів та {count} демонстраційних замовлень!")
+                else:
+                    print("Помилка: неправильний пункт меню. Введіть число від 0 до 11.")
+            except ValueError as err:
+                print(f"Помилка бізнес-правила або вводу: {err}")
+            except Exception as err:
+                print(f"Непередбачена помилка: {err}")
+    finally:
+        db_manager.close()
 
 
 if __name__ == "__main__":

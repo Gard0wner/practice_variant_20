@@ -1,7 +1,10 @@
 """
 Шар бізнес-логіки майстерні виготовлення ключів (Варіант № 20).
+Інкапсулює бізнес-правила, контроль життєвого циклу замовлення, вибір стратегії ціноутворення,
+валідацію даних та SQL-фільтрацію.
 """
 
+import re
 import sqlite3
 from typing import Dict, List, Optional, Tuple
 
@@ -21,17 +24,34 @@ from models import (
 class WorkshopService:
     """Основний сервіс керування процесами майстерні виготовлення ключів."""
 
+    PHONE_PATTERN = re.compile(r"^\+?[0-9\-\s()]{7,20}$")
+
     def __init__(self, db_manager: DatabaseManager) -> None:
         self.db = db_manager
 
-    #  CRUD клієнтів 
+    def _validate_phone(self, phone: str) -> str:
+        cleaned = phone.strip() if phone else ""
+        if not self.PHONE_PATTERN.match(cleaned):
+            raise ValueError(
+                "Некоректний формат телефону. Використовуйте 7–20 символів (цифри, +, -, пробіли)."
+            )
+        return cleaned
+
+    def _require_order(self, order_id: int) -> Order:
+        order = self.db.get_order_by_id(order_id)
+        if not order:
+            raise ValueError(f"Замовлення з ID={order_id} не знайдено.")
+        return order
+
+    #  CRUD та пошук клієнтів 
 
     def register_client(self, full_name: str, phone: str, is_regular: bool = False) -> Client:
-        client = Client(full_name=full_name, phone=phone, is_regular=is_regular)
+        valid_phone = self._validate_phone(phone)
+        client = Client(full_name=full_name, phone=valid_phone, is_regular=is_regular)
         try:
             return self.db.add_client(client)
         except sqlite3.IntegrityError as exc:
-            raise ValueError(f"Клієнт із номером телефону '{phone.strip()}' вже зареєстрований.") from exc
+            raise ValueError(f"Клієнт із номером телефону '{valid_phone}' вже зареєстрований.") from exc
 
     def list_clients(self) -> List[Client]:
         return self.db.get_all_clients()
@@ -53,7 +73,7 @@ class WorkshopService:
         if full_name is not None and full_name.strip():
             client.full_name = full_name.strip()
         if phone is not None and phone.strip():
-            client.phone = phone.strip()
+            client.phone = self._validate_phone(phone)
         if is_regular is not None:
             client.is_regular = bool(is_regular)
 
@@ -71,6 +91,11 @@ class WorkshopService:
             raise ValueError(
                 f"Неможливо видалити клієнта ID={client_id}: у нього є пов'язані замовлення."
             ) from exc
+
+    def search_clients(self, query: str) -> List[Client]:
+        if not query or not query.strip():
+            return self.db.get_all_clients()
+        return self.db.search_clients(query)
 
     #  CRUD каталогу ключів 
 
@@ -132,9 +157,10 @@ class WorkshopService:
                 f"Неможливо видалити тип ключа ID={key_type_id}: він використовується у замовленнях."
             ) from exc
 
-    #  Ціноутворення та життєвий цикл замовлень (День 10) 
+    #  Ціноутворення (Strategy) та життєвий цикл замовлень 
 
     def select_pricing_strategy(self, is_urgent: bool, is_regular_client: bool, quantity: int) -> PricingStrategy:
+        """Обирає конкретну стратегію ціноутворення (патерн Strategy)."""
         if is_urgent:
             return UrgentPricingStrategy()
         if is_regular_client or quantity >= 5:
@@ -172,12 +198,6 @@ class WorkshopService:
         order, _ = self.change_order_status(order_id, Order.STATUS_IN_PROGRESS, note)
         return order, key_type.estimated_minutes * order.quantity
 
-    def _require_order(self, order_id: int) -> Order:
-        order = self.db.get_order_by_id(order_id)
-        if not order:
-            raise ValueError(f"Замовлення з ID={order_id} не знайдено.")
-        return order
-
     def change_order_status(self, order_id: int, new_status: str, comment: str = "") -> Tuple[Order, bool]:
         """
         Переводить замовлення у новий стан з перевіркою життєвого циклу,
@@ -188,7 +208,6 @@ class WorkshopService:
         normalized_status = new_status.strip().upper()
         old_status = order.status
 
-        # Перевірка допустимості переходу згідно з бізнес-правилами BR-04 та BR-05
         order.change_status(normalized_status)
 
         promote_client_id: Optional[int] = None
@@ -250,6 +269,21 @@ class WorkshopService:
     def list_orders(self) -> List[Order]:
         return self.db.get_all_orders()
 
+    def search_orders(
+        self,
+        status: Optional[str] = None,
+        client_query: Optional[str] = None,
+        sort_by: str = "id_asc",
+    ) -> List[Order]:
+        normalized_status = status.strip().upper() if (status and status.strip()) else None
+        if normalized_status and normalized_status not in Order.ALLOWED_TRANSITIONS:
+            raise ValueError(f"Невідомий статус для фільтрації: {normalized_status}")
+        return self.db.filter_and_sort_orders(
+            status=normalized_status,
+            client_query=client_query,
+            sort_by=sort_by,
+        )
+
     def get_order_details(
         self, order_id: int
     ) -> Optional[Tuple[Order, Optional[Client], Optional[KeyType], List[OrderStatusLog]]]:
@@ -267,3 +301,44 @@ class WorkshopService:
 
     def get_statistics(self) -> Dict[str, object]:
         return self.db.get_workshop_statistics()
+
+    def seed_demo_data(self) -> int:
+        """Заповнює базу демонстраційними записами (8 замовлень) для перевірки пошуку/фільтрації."""
+        if self.db.get_all_clients() or self.db.get_all_key_types():
+            raise ValueError("База даних вже містить записи. Демо-наповнення доступне лише для порожньої БД.")
+
+        c1 = self.register_client("Коваленко Олександр Ігорович", "+380501234567", True)
+        c2 = self.register_client("Мельник Ірина Сергіївна", "+380672345678", False)
+        c3 = self.register_client("Бондаренко Дмитро Васильович", "+380933456789", True)
+        c4 = self.register_client("Ткаченко Олена Миколаївна", "+380664567890", False)
+
+        k1 = self.add_key_type("Англійський циліндровий", 1, 120.0, 10)
+        k2 = self.add_key_type("Сувальдний сейфовий", 2, 250.0, 25)
+        k3 = self.add_key_type("Домофонний RFID-брелок", 1, 90.0, 5)
+        k4 = self.add_key_type("Автомобільний ключ із чипом", 3, 1200.0, 60)
+
+        o1, _ = self.create_order(c1.id, k1.id, 2, False, "Дублікати для квартири")
+        self.change_order_status(o1.id, Order.STATUS_IN_PROGRESS, "Взято в роботу")
+        self.change_order_status(o1.id, Order.STATUS_READY, "Нарізано та перевірено")
+        self.change_order_status(o1.id, Order.STATUS_COMPLETED, "Оплачено та видано")
+
+        o2, _ = self.create_order(c2.id, k2.id, 1, True, "Терміново, втрачено основний ключ")
+        self.change_order_status(o2.id, Order.STATUS_IN_PROGRESS, "Позачергова обробка")
+        self.change_order_status(o2.id, Order.STATUS_READY, "Готово")
+
+        o3, _ = self.create_order(c3.id, k3.id, 6, False, "Для офісу (опт)")
+        self.change_order_status(o3.id, Order.STATUS_IN_PROGRESS, "Прошивка міток")
+
+        self.create_order(c4.id, k4.id, 1, True, "Авто Toyota Camry")
+        self.create_order(c1.id, k3.id, 3, False, "Для батьків")
+
+        o6, _ = self.create_order(c2.id, k1.id, 1, False, "Помилкове замовлення")
+        self.change_order_status(o6.id, Order.STATUS_CANCELLED, "Клієнт знайшов ключ")
+
+        o7, _ = self.create_order(c3.id, k2.id, 2, False, "Гаражний замок")
+        self.change_order_status(o7.id, Order.STATUS_IN_PROGRESS, "У роботі")
+        self.change_order_status(o7.id, Order.STATUS_READY, "Очікує клієнта")
+        self.change_order_status(o7.id, Order.STATUS_COMPLETED, "Видано")
+
+        self.create_order(c4.id, k1.id, 5, False, "Для орендарів")
+        return 8

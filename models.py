@@ -1,6 +1,6 @@
 """
-Моделі предметної області та стратегії ціноутворення.
-Відповідає UML Class Diagram та docs/data-model.md.
+Моделі предметної області та стратегії ціноутворення (Варіант № 20).
+Містить 4 доменні сутності та реалізацію патерна проєктування Strategy.
 """
 
 from abc import ABC, abstractmethod
@@ -143,6 +143,10 @@ class Order:
         self.created_at = created_at or current_timestamp()
         self.notes = notes.strip() if notes else ""
 
+    def status_text(self) -> str:
+        """Повертає текстове представлення поточного стану."""
+        return self.STATUS_LABELS.get(self.status, self.status)
+
     def can_transition_to(self, new_status: str) -> bool:
         """Перевіряє, чи дозволений перехід із поточного статусу в new_status."""
         return new_status in self.ALLOWED_TRANSITIONS.get(self.status, set())
@@ -161,11 +165,10 @@ class Order:
     def __str__(self) -> str:
         id_str = f"#{self.id}" if self.id is not None else "#NEW"
         urgent_tag = " [ТЕРМІНОВО]" if self.is_urgent else ""
-        status_text = self.STATUS_LABELS.get(self.status, self.status)
         return (
             f"Замовлення {id_str}{urgent_tag} | Клієнт ID:{self.client_id} | "
             f"Ключ ID:{self.key_type_id} x{self.quantity} шт. | "
-            f"Сума: {self.total_price:.2f} грн | Статус: {status_text}"
+            f"Сума: {self.total_price:.2f} грн | Статус: {self.status_text()}"
         )
 
 
@@ -194,9 +197,9 @@ class OrderStatusLog:
         return f"[{self.changed_at}] Замовлення #{self.order_id}: {prev} -> {self.new_status}{note}"
 
 
-
+# ==============================================================================
 # ПАТЕРН ПРОЄКТУВАННЯ: STRATEGY (Розрахунок вартості замовлення)
-
+# ==============================================================================
 
 
 class PricingStrategy(ABC):
