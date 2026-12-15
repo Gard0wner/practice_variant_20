@@ -1,13 +1,11 @@
 """
 Модуль доступу до бази даних SQLite.
-Відповідає за підключення, програмовану ініціалізацію 4 пов'язаних таблиць
-та виконання параметризованих SQL-запитів.
 """
 
 import sqlite3
 from typing import List, Optional
 
-from models import Client, KeyType, Order, OrderStatusLog
+from models import Client, KeyType, Order
 
 
 class DatabaseManager:
@@ -71,7 +69,7 @@ class DatabaseManager:
                 """
             )
 
-    # Операції з клієнтами (clients)
+    #  CRUD для клієнтів (clients) 
 
     def add_client(self, client: Client) -> Client:
         sql = """
@@ -115,7 +113,26 @@ class DatabaseManager:
             created_at=row["created_at"],
         )
 
-    # Операції з типами ключів (key_types)
+    def update_client(self, client: Client) -> bool:
+        sql = """
+            UPDATE clients
+            SET full_name = ?, phone = ?, is_regular = ?
+            WHERE id = ?
+        """
+        with self._get_connection() as conn:
+            cursor = conn.execute(
+                sql,
+                (client.full_name, client.phone, int(client.is_regular), client.id),
+            )
+            return cursor.rowcount > 0
+
+    def delete_client(self, client_id: int) -> bool:
+        sql = "DELETE FROM clients WHERE id = ?"
+        with self._get_connection() as conn:
+            cursor = conn.execute(sql, (client_id,))
+            return cursor.rowcount > 0
+
+    #  CRUD для типів ключів (key_types) 
 
     def add_key_type(self, key_type: KeyType) -> KeyType:
         sql = """
@@ -170,7 +187,32 @@ class DatabaseManager:
             key_type_id=row["id"],
         )
 
-    # Операції із замовленнями та журналом статусів (orders, order_status_logs)
+    def update_key_type(self, key_type: KeyType) -> bool:
+        sql = """
+            UPDATE key_types
+            SET name = ?, complexity_level = ?, base_price = ?, estimated_minutes = ?
+            WHERE id = ?
+        """
+        with self._get_connection() as conn:
+            cursor = conn.execute(
+                sql,
+                (
+                    key_type.name,
+                    key_type.complexity_level,
+                    key_type.base_price,
+                    key_type.estimated_minutes,
+                    key_type.id,
+                ),
+            )
+            return cursor.rowcount > 0
+
+    def delete_key_type(self, key_type_id: int) -> bool:
+        sql = "DELETE FROM key_types WHERE id = ?"
+        with self._get_connection() as conn:
+            cursor = conn.execute(sql, (key_type_id,))
+            return cursor.rowcount > 0
+
+    #  CRUD для замовлень (orders) 
 
     def add_order(self, order: Order, initial_comment: str = "Замовлення прийнято в роботу") -> Order:
         insert_order_sql = """
@@ -244,3 +286,22 @@ class DatabaseManager:
             order_id=row["id"],
             created_at=row["created_at"],
         )
+
+    def update_order_details(self, order: Order) -> bool:
+        sql = """
+            UPDATE orders
+            SET quantity = ?, is_urgent = ?, total_price = ?, notes = ?
+            WHERE id = ?
+        """
+        with self._get_connection() as conn:
+            cursor = conn.execute(
+                sql,
+                (order.quantity, int(order.is_urgent), order.total_price, order.notes, order.id),
+            )
+            return cursor.rowcount > 0
+
+    def delete_order(self, order_id: int) -> bool:
+        sql = "DELETE FROM orders WHERE id = ?"
+        with self._get_connection() as conn:
+            cursor = conn.execute(sql, (order_id,))
+            return cursor.rowcount > 0

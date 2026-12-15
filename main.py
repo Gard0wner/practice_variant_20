@@ -3,39 +3,49 @@
 Варіант № 20: Система управління майстернею виготовлення ключів
 """
 
+from typing import Optional
+
 from database import DatabaseManager
 from services import WorkshopService
 
 
-def input_int(prompt: str) -> int:
-    """Безпечне зчитування цілого числа з консолі."""
+def input_int(prompt: str, allow_empty: bool = False) -> Optional[int]:
     while True:
         raw = input(prompt).strip()
+        if allow_empty and raw == "":
+            return None
         try:
             return int(raw)
         except ValueError:
             print("Помилка вводу: очікується ціле число. Спробуйте ще раз.")
 
 
-def input_float(prompt: str) -> float:
-    """Безпечне зчитування дробового числа з консолі."""
+def input_float(prompt: str, allow_empty: bool = False) -> Optional[float]:
     while True:
         raw = input(prompt).strip().replace(",", ".")
+        if allow_empty and raw == "":
+            return None
         try:
             return float(raw)
         except ValueError:
             print("Помилка вводу: очікується число (наприклад, 150.50). Спробуйте ще раз.")
 
 
-def input_bool(prompt: str) -> bool:
-    """Зчитування логічного вибору (1 — Так, 0 — Ні)."""
+def input_bool(prompt: str, allow_empty: bool = False) -> Optional[bool]:
     while True:
         raw = input(prompt).strip().lower()
+        if allow_empty and raw == "":
+            return None
         if raw in {"1", "так", "y", "yes", "+"}:
             return True
         if raw in {"0", "ні", "n", "no", "-"}:
             return False
         print("Помилка вводу: введіть 1 (Так) або 0 (Ні).")
+
+
+def confirm_action(prompt: str) -> bool:
+    answer = input(f"{prompt} (введіть 'так' або 'y' для підтвердження): ").strip().lower()
+    return answer in {"так", "y", "yes"}
 
 
 def print_menu() -> None:
@@ -50,6 +60,7 @@ def print_menu() -> None:
     print("6. Переглянути список замовлень та деталі за ID")
     print("7. Змінити статус виконання замовлення")
     print("8. Переглянути історію статусів та статистику")
+    print("9. Редагування та видалення даних (Клієнт / Ключ / Замовлення)")
     print("0. Вихід із програми")
     print("-" * 65)
 
@@ -59,7 +70,7 @@ def handle_register_client(service: WorkshopService) -> None:
     full_name = input("Введіть ПІБ клієнта: ").strip()
     phone = input("Введіть номер телефону: ").strip()
     is_regular = input_bool("Постійний клієнт? (1 - Так, 0 - Ні): ")
-    client = service.register_client(full_name=full_name, phone=phone, is_regular=is_regular)
+    client = service.register_client(full_name=full_name, phone=phone, is_regular=bool(is_regular))
     print(f"Успішно зареєстровано: {client}")
 
 
@@ -81,9 +92,9 @@ def handle_add_key_type(service: WorkshopService) -> None:
     estimated_minutes = input_int("Орієнтовний час виготовлення (хв): ")
     key_type = service.add_key_type(
         name=name,
-        complexity_level=complexity,
-        base_price=base_price,
-        estimated_minutes=estimated_minutes,
+        complexity_level=int(complexity),
+        base_price=float(base_price),
+        estimated_minutes=int(estimated_minutes),
     )
     print(f"Тип ключа додано: {key_type}")
 
@@ -100,10 +111,7 @@ def handle_list_key_types(service: WorkshopService) -> None:
 
 def handle_create_order(service: WorkshopService) -> None:
     print("\n--- Оформлення нового замовлення ---")
-    clients = service.list_clients()
-    key_types = service.list_key_types()
-
-    if not clients or not key_types:
+    if not service.list_clients() or not service.list_key_types():
         print("Неможливо оформити замовлення: спочатку додайте хоча б одного клієнта та тип ключа.")
         return
 
@@ -114,10 +122,10 @@ def handle_create_order(service: WorkshopService) -> None:
     notes = input("Примітка до замовлення (необов'язково): ").strip()
 
     order, tariff_desc = service.create_order(
-        client_id=client_id,
-        key_type_id=key_type_id,
-        quantity=quantity,
-        is_urgent=is_urgent,
+        client_id=int(client_id),
+        key_type_id=int(key_type_id),
+        quantity=int(quantity),
+        is_urgent=bool(is_urgent),
         notes=notes,
     )
     print(f"Замовлення успішно створено! Застосовано: {tariff_desc}")
@@ -134,13 +142,8 @@ def handle_view_orders(service: WorkshopService) -> None:
     for order in orders:
         print(order)
 
-    detail_choice = input("\nВведіть ID замовлення для детального перегляду (або Enter для повернення): ").strip()
-    if not detail_choice:
-        return
-    try:
-        order_id = int(detail_choice)
-    except ValueError:
-        print("Некоректний ID замовлення.")
+    order_id = input_int("\nВведіть ID замовлення для детального перегляду (або Enter для повернення): ", allow_empty=True)
+    if order_id is None:
         return
 
     details = service.get_order_details(order_id)
@@ -162,13 +165,76 @@ def handle_view_orders(service: WorkshopService) -> None:
     print("-" * 50)
 
 
+def handle_crud_menu(service: WorkshopService) -> None:
+    print("\n--- Редагування та видалення даних ---")
+    print("1. Редагувати клієнта")
+    print("2. Видалити клієнта")
+    print("3. Редагувати тип ключа")
+    print("4. Видалити тип ключа")
+    print("5. Редагувати параметри нового замовлення (лише NEW)")
+    print("6. Видалити замовлення (лише NEW або CANCELLED)")
+    print("0. Назад")
+    sub = input("Оберіть дію: ").strip()
+
+    if sub == "1":
+        cid = int(input_int("ID клієнта для редагування: "))
+        name = input("Нове ПІБ (Enter — залишити без змін): ")
+        phone = input("Новий телефон (Enter — залишити без змін): ")
+        reg = input_bool("Постійний клієнт? 1/0 (Enter — без змін): ", allow_empty=True)
+        updated = service.update_client(cid, name or None, phone or None, reg)
+        print(f"Оновлено: {updated}")
+
+    elif sub == "2":
+        cid = int(input_int("ID клієнта для видалення: "))
+        client = service.get_client(cid)
+        if confirm_action(f"Видалити клієнта {client.full_name}?"):
+            service.delete_client(cid)
+            print("Клієнта видалено.")
+        else:
+            print("Видалення скасовано.")
+
+    elif sub == "3":
+        kid = int(input_int("ID типу ключа для редагування: "))
+        name = input("Нова назва (Enter — без змін): ")
+        comp = input_int("Нова складність 1–3 (Enter — без змін): ", allow_empty=True)
+        price = input_float("Нова базова ціна (Enter — без змін): ", allow_empty=True)
+        mins = input_int("Новий час у хв (Enter — без змін): ", allow_empty=True)
+        updated = service.update_key_type(kid, name or None, comp, price, mins)
+        print(f"Оновлено: {updated}")
+
+    elif sub == "4":
+        kid = int(input_int("ID типу ключа для видалення: "))
+        kt = service.get_key_type(kid)
+        if confirm_action(f"Видалити тип ключа '{kt.name}'?"):
+            service.delete_key_type(kid)
+            print("Тип ключа видалено.")
+        else:
+            print("Видалення скасовано.")
+
+    elif sub == "5":
+        oid = int(input_int("ID замовлення для редагування: "))
+        qty = input_int("Нова кількість ключів 1–100 (Enter — без змін): ", allow_empty=True)
+        urg = input_bool("Термінове? 1/0 (Enter — без змін): ", allow_empty=True)
+        notes = input("Нова примітка (Enter — без змін): ")
+        updated, tariff = service.update_order_parameters(oid, qty, urg, notes if notes != "" else None)
+        print(f"Замовлення оновлено ({tariff}): {updated}")
+
+    elif sub == "6":
+        oid = int(input_int("ID замовлення для видалення: "))
+        if confirm_action(f"Видалити замовлення #{oid}?"):
+            service.delete_order(oid)
+            print("Замовлення видалено.")
+        else:
+            print("Видалення скасовано.")
+
+
 def main() -> None:
     db_manager = DatabaseManager("workshop.db")
     service = WorkshopService(db_manager)
 
     while True:
         print_menu()
-        choice = input("Оберіть пункт меню (0–8): ").strip()
+        choice = input("Оберіть пункт меню (0–9): ").strip()
 
         try:
             if choice == "0":
@@ -188,8 +254,10 @@ def main() -> None:
                 handle_view_orders(service)
             elif choice in {"7", "8"}:
                 print("Функція буде реалізована пізніше.")
+            elif choice == "9":
+                handle_crud_menu(service)
             else:
-                print("Помилка: неправильний пункт меню. Введіть число від 0 до 8.")
+                print("Помилка: неправильний пункт меню. Введіть число від 0 до 9.")
         except ValueError as err:
             print(f"Помилка бізнес-правила або вводу: {err}")
         except Exception as err:
