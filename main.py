@@ -49,24 +49,24 @@ def confirm_action(prompt: str) -> bool:
 
 
 def print_menu() -> None:
-    print("\n" + "=" * 65)
+    print("\n" + "=" * 68)
     print("МАЙСТЕРНЯ ВИГОТОВЛЕННЯ КЛЮЧІВ — ГОЛОВНЕ МЕНЮ (Варіант № 20)")
-    print("=" * 65)
+    print("=" * 68)
     print("1. Зареєструвати нового клієнта")
     print("2. Переглянути список клієнтів")
     print("3. Додати тип ключа до каталогу")
     print("4. Переглянути каталог типів ключів")
     print("5. Оформити нове замовлення")
     print("6. Переглянути список замовлень та деталі за ID")
-    print("7. Змінити статус виконання замовлення")
+    print("7. Взяти замовлення в роботу (запуск виготовлення: NEW -> IN_PROGRESS)")
     print("8. Переглянути історію статусів та статистику")
     print("9. Редагування та видалення даних (Клієнт / Ключ / Замовлення)")
     print("0. Вихід із програми")
-    print("-" * 65)
+    print("-" * 68)
 
 
 def handle_register_client(service: WorkshopService) -> None:
-    print("\n--- Реєстрація нового клієнта ---")
+    print("\n Реєстрація нового клієнта ")
     full_name = input("Введіть ПІБ клієнта: ").strip()
     phone = input("Введіть номер телефону: ").strip()
     is_regular = input_bool("Постійний клієнт? (1 - Так, 0 - Ні): ")
@@ -75,7 +75,7 @@ def handle_register_client(service: WorkshopService) -> None:
 
 
 def handle_list_clients(service: WorkshopService) -> None:
-    print("\n--- Список клієнтів майстерні ---")
+    print("\n Список клієнтів майстерні ")
     clients = service.list_clients()
     if not clients:
         print("Список клієнтів порожній.")
@@ -85,7 +85,7 @@ def handle_list_clients(service: WorkshopService) -> None:
 
 
 def handle_add_key_type(service: WorkshopService) -> None:
-    print("\n--- Додавання типу ключа до каталогу ---")
+    print("\n Додавання типу ключа до каталогу ")
     name = input("Назва типу ключа (напр., Англійський, Сувальдний): ").strip()
     complexity = input_int("Рівень складності (1 - Простий, 2 - Середній, 3 - Складний): ")
     base_price = input_float("Базова ціна за 1 ключ (грн): ")
@@ -100,7 +100,7 @@ def handle_add_key_type(service: WorkshopService) -> None:
 
 
 def handle_list_key_types(service: WorkshopService) -> None:
-    print("\n--- Каталог типів ключів ---")
+    print("\n Каталог типів ключів ")
     key_types = service.list_key_types()
     if not key_types:
         print("Каталог типів ключів порожній.")
@@ -110,7 +110,7 @@ def handle_list_key_types(service: WorkshopService) -> None:
 
 
 def handle_create_order(service: WorkshopService) -> None:
-    print("\n--- Оформлення нового замовлення ---")
+    print("\n Оформлення нового замовлення ")
     if not service.list_clients() or not service.list_key_types():
         print("Неможливо оформити замовлення: спочатку додайте хоча б одного клієнта та тип ключа.")
         return
@@ -133,7 +133,7 @@ def handle_create_order(service: WorkshopService) -> None:
 
 
 def handle_view_orders(service: WorkshopService) -> None:
-    print("\n--- Список замовлень ---")
+    print("\n Список замовлень ")
     orders = service.list_orders()
     if not orders:
         print("Список замовлень порожній.")
@@ -151,8 +151,8 @@ def handle_view_orders(service: WorkshopService) -> None:
         print(f"Замовлення з ID={order_id} не знайдено.")
         return
 
-    order, client, key_type = details
-    print("\n" + "-" * 50)
+    order, client, key_type, logs = details
+    print("\n" + "-" * 55)
     print(f"Деталі замовлення #{order.id}")
     print(f"Клієнт:      {client.full_name if client else 'Невідомо'} ({client.phone if client else '-'})")
     print(f"Тип ключа:   {key_type.name if key_type else 'Невідомо'}")
@@ -162,11 +162,23 @@ def handle_view_orders(service: WorkshopService) -> None:
     print(f"Статус:      {order.STATUS_LABELS.get(order.status, order.status)}")
     print(f"Створено:    {order.created_at}")
     print(f"Примітка:    {order.notes or 'відсутня'}")
-    print("-" * 50)
+    print("Журнал етапів:")
+    for log in logs:
+        print(f"  {log}")
+    print("-" * 55)
+
+
+def handle_start_processing(service: WorkshopService) -> None:
+    print("\n Запуск виготовлення замовлення (NEW -> IN_PROGRESS) ")
+    order_id = int(input_int("Введіть ID замовлення для взяття в роботу: "))
+    comment = input("Коментар майстра (необов'язково): ").strip()
+    order, total_minutes = service.start_order_processing(order_id, comment)
+    print(f"Замовлення #{order.id} переведено у статус: {order.STATUS_LABELS[order.status]}")
+    print(f"Орієнтовний час виготовлення: ~{total_minutes} хв.")
 
 
 def handle_crud_menu(service: WorkshopService) -> None:
-    print("\n--- Редагування та видалення даних ---")
+    print("\n Редагування та видалення даних ")
     print("1. Редагувати клієнта")
     print("2. Видалити клієнта")
     print("3. Редагувати тип ключа")
@@ -252,7 +264,9 @@ def main() -> None:
                 handle_create_order(service)
             elif choice == "6":
                 handle_view_orders(service)
-            elif choice in {"7", "8"}:
+            elif choice == "7":
+                handle_start_processing(service)
+            elif choice == "8":
                 print("Функція буде реалізована пізніше.")
             elif choice == "9":
                 handle_crud_menu(service)

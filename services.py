@@ -1,6 +1,5 @@
 """
-Шар бізнес-логіки майстерні виготовлення ключів (Варіант № 20).
-День 8: Реалізація операцій редагування (UPDATE) та видалення (DELETE) з перевіркою обмежень.
+Шар бізнес-логіки майстерні виготовлення ключів.
 """
 
 import sqlite3
@@ -12,6 +11,7 @@ from models import (
     KeyType,
     LoyaltyPricingStrategy,
     Order,
+    OrderStatusLog,
     PricingStrategy,
     StandardPricingStrategy,
     UrgentPricingStrategy,
@@ -132,7 +132,7 @@ class WorkshopService:
                 f"Неможливо видалити тип ключа ID={key_type_id}: він використовується у замовленнях."
             ) from exc
 
-    #  Ціноутворення та CRUD замовлень 
+    #  Ціноутворення та основний бізнес-процес (День 9) 
 
     def select_pricing_strategy(self, is_urgent: bool, is_regular_client: bool, quantity: int) -> PricingStrategy:
         if is_urgent:
@@ -165,6 +165,29 @@ class WorkshopService:
         )
         saved_order = self.db.add_order(order)
         return saved_order, strategy.description()
+
+    def start_order_processing(self, order_id: int, comment: str = "") -> Tuple[Order, int]:
+        """
+        Запускає процес виготовлення ключів (перехід NEW -> IN_PROGRESS).
+        Повертає оновлене замовлення та орієнтовний час роботи у хвилинах.
+        """
+        order = self.db.get_order_by_id(order_id)
+        if not order:
+            raise ValueError(f"Замовлення з ID={order_id} не знайдено.")
+
+        key_type = self.get_key_type(order.key_type_id)
+        old_status = order.status
+        order.change_status(Order.STATUS_IN_PROGRESS)
+
+        note = comment.strip() or "Майстер розпочав нарізання дублікатів"
+        self.db.update_order_status_with_log(
+            order_id=order.id,
+            old_status=old_status,
+            new_status=Order.STATUS_IN_PROGRESS,
+            comment=note,
+        )
+        total_minutes = key_type.estimated_minutes * order.quantity
+        return order, total_minutes
 
     def update_order_parameters(
         self,
@@ -213,10 +236,13 @@ class WorkshopService:
     def list_orders(self) -> List[Order]:
         return self.db.get_all_orders()
 
-    def get_order_details(self, order_id: int) -> Optional[Tuple[Order, Optional[Client], Optional[KeyType]]]:
+    def get_order_details(
+        self, order_id: int
+    ) -> Optional[Tuple[Order, Optional[Client], Optional[KeyType], List[OrderStatusLog]]]:
         order = self.db.get_order_by_id(order_id)
         if not order:
             return None
         client = self.db.get_client_by_id(order.client_id)
         key_type = self.db.get_key_type_by_id(order.key_type_id)
-        return order, client, key_type
+        logs = self.db.get_order_logs(order.id)
+        return order, client, key_type, logs

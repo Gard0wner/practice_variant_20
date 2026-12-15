@@ -5,7 +5,7 @@
 import sqlite3
 from typing import List, Optional
 
-from models import Client, KeyType, Order
+from models import Client, KeyType, Order, OrderStatusLog, current_timestamp
 
 
 class DatabaseManager:
@@ -212,9 +212,10 @@ class DatabaseManager:
             cursor = conn.execute(sql, (key_type_id,))
             return cursor.rowcount > 0
 
-    #  CRUD для замовлень (orders) 
+    #  CRUD та транзакції бізнес-процесу замовлень (orders, order_status_logs) 
 
     def add_order(self, order: Order, initial_comment: str = "Замовлення прийнято в роботу") -> Order:
+        """Транзакційно створює замовлення та перший запис у журналі статусів."""
         insert_order_sql = """
             INSERT INTO orders (client_id, key_type_id, quantity, is_urgent, status, total_price, created_at, notes)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -299,6 +300,47 @@ class DatabaseManager:
                 (order.quantity, int(order.is_urgent), order.total_price, order.notes, order.id),
             )
             return cursor.rowcount > 0
+
+    def update_order_status_with_log(
+        self,
+        order_id: int,
+        old_status: str,
+        new_status: str,
+        comment: str = "",
+    ) -> None:
+        """Транзакційно оновлює статус замовлення та додає запис у order_status_logs."""
+        update_order_sql = "UPDATE orders SET status = ? WHERE id = ?"
+        insert_log_sql = """
+            INSERT INTO order_status_logs (order_id, old_status, new_status, changed_at, comment)
+            VALUES (?, ?, ?, ?, ?)
+        """
+        with self._get_connection() as conn:
+            conn.execute(update_order_sql, (new_status, order_id))
+            conn.execute(
+                insert_log_sql,
+                (order_id, old_status, new_status, current_timestamp(), comment),
+            )
+
+    def get_order_logs(self, order_id: int) -> List[OrderStatusLog]:
+        sql = """
+            SELECT id, order_id, old_status, new_status, changed_at, comment
+            FROM order_status_logs
+            WHERE order_id = ?
+            ORDER BY id ASC
+        """
+        with self._get_connection() as conn:
+            rows = conn.execute(sql, (order_id,)).fetchall()
+        return [
+            OrderStatusLog(
+                order_id=row["order_id"],
+                new_status=row["new_status"],
+                old_status=row["old_status"],
+                comment=row["comment"],
+                log_id=row["id"],
+                changed_at=row["changed_at"],
+            )
+            for row in rows
+        ]
 
     def delete_order(self, order_id: int) -> bool:
         sql = "DELETE FROM orders WHERE id = ?"
