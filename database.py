@@ -1,0 +1,246 @@
+"""
+Модуль доступу до бази даних SQLite.
+Відповідає за підключення, програмовану ініціалізацію 4 пов'язаних таблиць
+та виконання параметризованих SQL-запитів.
+"""
+
+import sqlite3
+from typing import List, Optional
+
+from models import Client, KeyType, Order, OrderStatusLog
+
+
+class DatabaseManager:
+    """Клас інкапсулює роботу з базою даних SQLite."""
+
+    def __init__(self, db_path: str = "workshop.db") -> None:
+        self.db_path = db_path
+        self.initialize_schema()
+
+    def _get_connection(self) -> sqlite3.Connection:
+        """Створює з'єднання з БД та вмикає підтримку зовнішніх ключів."""
+        conn = sqlite3.connect(self.db_path)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON;")
+        return conn
+
+    def initialize_schema(self) -> None:
+        """Програмно створює 4 пов'язані таблиці, якщо вони ще не існують."""
+        with self._get_connection() as conn:
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS clients (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    full_name TEXT NOT NULL,
+                    phone TEXT NOT NULL UNIQUE,
+                    is_regular INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS key_types (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL UNIQUE,
+                    complexity_level INTEGER NOT NULL CHECK(complexity_level BETWEEN 1 AND 3),
+                    base_price REAL NOT NULL CHECK(base_price > 0),
+                    estimated_minutes INTEGER NOT NULL CHECK(estimated_minutes > 0)
+                );
+
+                CREATE TABLE IF NOT EXISTS orders (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    client_id INTEGER NOT NULL,
+                    key_type_id INTEGER NOT NULL,
+                    quantity INTEGER NOT NULL CHECK(quantity BETWEEN 1 AND 100),
+                    is_urgent INTEGER NOT NULL DEFAULT 0,
+                    status TEXT NOT NULL,
+                    total_price REAL NOT NULL CHECK(total_price >= 0),
+                    created_at TEXT NOT NULL,
+                    notes TEXT DEFAULT '',
+                    FOREIGN KEY (client_id) REFERENCES clients(id) ON DELETE RESTRICT,
+                    FOREIGN KEY (key_type_id) REFERENCES key_types(id) ON DELETE RESTRICT
+                );
+
+                CREATE TABLE IF NOT EXISTS order_status_logs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    order_id INTEGER NOT NULL,
+                    old_status TEXT,
+                    new_status TEXT NOT NULL,
+                    changed_at TEXT NOT NULL,
+                    comment TEXT DEFAULT '',
+                    FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE
+                );
+                """
+            )
+
+    # Операції з клієнтами (clients)
+
+    def add_client(self, client: Client) -> Client:
+        sql = """
+            INSERT INTO clients (full_name, phone, is_regular, created_at)
+            VALUES (?, ?, ?, ?)
+        """
+        with self._get_connection() as conn:
+            cursor = conn.execute(
+                sql,
+                (client.full_name, client.phone, int(client.is_regular), client.created_at),
+            )
+            client.id = cursor.lastrowid
+        return client
+
+    def get_all_clients(self) -> List[Client]:
+        sql = "SELECT id, full_name, phone, is_regular, created_at FROM clients ORDER BY id ASC"
+        with self._get_connection() as conn:
+            rows = conn.execute(sql).fetchall()
+        return [
+            Client(
+                full_name=row["full_name"],
+                phone=row["phone"],
+                is_regular=bool(row["is_regular"]),
+                client_id=row["id"],
+                created_at=row["created_at"],
+            )
+            for row in rows
+        ]
+
+    def get_client_by_id(self, client_id: int) -> Optional[Client]:
+        sql = "SELECT id, full_name, phone, is_regular, created_at FROM clients WHERE id = ?"
+        with self._get_connection() as conn:
+            row = conn.execute(sql, (client_id,)).fetchone()
+        if not row:
+            return None
+        return Client(
+            full_name=row["full_name"],
+            phone=row["phone"],
+            is_regular=bool(row["is_regular"]),
+            client_id=row["id"],
+            created_at=row["created_at"],
+        )
+
+    # Операції з типами ключів (key_types)
+
+    def add_key_type(self, key_type: KeyType) -> KeyType:
+        sql = """
+            INSERT INTO key_types (name, complexity_level, base_price, estimated_minutes)
+            VALUES (?, ?, ?, ?)
+        """
+        with self._get_connection() as conn:
+            cursor = conn.execute(
+                sql,
+                (
+                    key_type.name,
+                    key_type.complexity_level,
+                    key_type.base_price,
+                    key_type.estimated_minutes,
+                ),
+            )
+            key_type.id = cursor.lastrowid
+        return key_type
+
+    def get_all_key_types(self) -> List[KeyType]:
+        sql = """
+            SELECT id, name, complexity_level, base_price, estimated_minutes
+            FROM key_types ORDER BY id ASC
+        """
+        with self._get_connection() as conn:
+            rows = conn.execute(sql).fetchall()
+        return [
+            KeyType(
+                name=row["name"],
+                complexity_level=row["complexity_level"],
+                base_price=row["base_price"],
+                estimated_minutes=row["estimated_minutes"],
+                key_type_id=row["id"],
+            )
+            for row in rows
+        ]
+
+    def get_key_type_by_id(self, key_type_id: int) -> Optional[KeyType]:
+        sql = """
+            SELECT id, name, complexity_level, base_price, estimated_minutes
+            FROM key_types WHERE id = ?
+        """
+        with self._get_connection() as conn:
+            row = conn.execute(sql, (key_type_id,)).fetchone()
+        if not row:
+            return None
+        return KeyType(
+            name=row["name"],
+            complexity_level=row["complexity_level"],
+            base_price=row["base_price"],
+            estimated_minutes=row["estimated_minutes"],
+            key_type_id=row["id"],
+        )
+
+    # Операції із замовленнями та журналом статусів (orders, order_status_logs)
+
+    def add_order(self, order: Order, initial_comment: str = "Замовлення прийнято в роботу") -> Order:
+        insert_order_sql = """
+            INSERT INTO orders (client_id, key_type_id, quantity, is_urgent, status, total_price, created_at, notes)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """
+        insert_log_sql = """
+            INSERT INTO order_status_logs (order_id, old_status, new_status, changed_at, comment)
+            VALUES (?, ?, ?, ?, ?)
+        """
+        with self._get_connection() as conn:
+            cursor = conn.execute(
+                insert_order_sql,
+                (
+                    order.client_id,
+                    order.key_type_id,
+                    order.quantity,
+                    int(order.is_urgent),
+                    order.status,
+                    order.total_price,
+                    order.created_at,
+                    order.notes,
+                ),
+            )
+            order.id = cursor.lastrowid
+            conn.execute(
+                insert_log_sql,
+                (order.id, None, order.status, order.created_at, initial_comment),
+            )
+        return order
+
+    def get_all_orders(self) -> List[Order]:
+        sql = """
+            SELECT id, client_id, key_type_id, quantity, is_urgent, status, total_price, created_at, notes
+            FROM orders ORDER BY id ASC
+        """
+        with self._get_connection() as conn:
+            rows = conn.execute(sql).fetchall()
+        return [
+            Order(
+                client_id=row["client_id"],
+                key_type_id=row["key_type_id"],
+                quantity=row["quantity"],
+                total_price=row["total_price"],
+                is_urgent=bool(row["is_urgent"]),
+                status=row["status"],
+                notes=row["notes"],
+                order_id=row["id"],
+                created_at=row["created_at"],
+            )
+            for row in rows
+        ]
+
+    def get_order_by_id(self, order_id: int) -> Optional[Order]:
+        sql = """
+            SELECT id, client_id, key_type_id, quantity, is_urgent, status, total_price, created_at, notes
+            FROM orders WHERE id = ?
+        """
+        with self._get_connection() as conn:
+            row = conn.execute(sql, (order_id,)).fetchone()
+        if not row:
+            return None
+        return Order(
+            client_id=row["client_id"],
+            key_type_id=row["key_type_id"],
+            quantity=row["quantity"],
+            total_price=row["total_price"],
+            is_urgent=bool(row["is_urgent"]),
+            status=row["status"],
+            notes=row["notes"],
+            order_id=row["id"],
+            created_at=row["created_at"],
+        )
