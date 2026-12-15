@@ -1,9 +1,9 @@
 """
-Шар бізнес-логіки майстерні виготовлення ключів.
+Шар бізнес-логіки майстерні виготовлення ключів (Варіант № 20).
 """
 
 import sqlite3
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from database import DatabaseManager
 from models import (
@@ -132,7 +132,7 @@ class WorkshopService:
                 f"Неможливо видалити тип ключа ID={key_type_id}: він використовується у замовленнях."
             ) from exc
 
-    #  Ціноутворення та основний бізнес-процес (День 9) 
+    #  Ціноутворення та життєвий цикл замовлень (День 10) 
 
     def select_pricing_strategy(self, is_urgent: bool, is_regular_client: bool, quantity: int) -> PricingStrategy:
         if is_urgent:
@@ -167,27 +167,45 @@ class WorkshopService:
         return saved_order, strategy.description()
 
     def start_order_processing(self, order_id: int, comment: str = "") -> Tuple[Order, int]:
-        """
-        Запускає процес виготовлення ключів (перехід NEW -> IN_PROGRESS).
-        Повертає оновлене замовлення та орієнтовний час роботи у хвилинах.
-        """
+        key_type = self.get_key_type(self._require_order(order_id).key_type_id)
+        note = comment.strip() or "Майстер розпочав нарізання дублікатів"
+        order, _ = self.change_order_status(order_id, Order.STATUS_IN_PROGRESS, note)
+        return order, key_type.estimated_minutes * order.quantity
+
+    def _require_order(self, order_id: int) -> Order:
         order = self.db.get_order_by_id(order_id)
         if not order:
             raise ValueError(f"Замовлення з ID={order_id} не знайдено.")
+        return order
 
-        key_type = self.get_key_type(order.key_type_id)
+    def change_order_status(self, order_id: int, new_status: str, comment: str = "") -> Tuple[Order, bool]:
+        """
+        Переводить замовлення у новий стан з перевіркою життєвого циклу,
+        записом у журнал статусів та автоматичним присвоєнням статусу постійного клієнта
+        після 3-го виконаного замовлення. Повертає (Order, чи_підвищено_клієнта).
+        """
+        order = self._require_order(order_id)
+        normalized_status = new_status.strip().upper()
         old_status = order.status
-        order.change_status(Order.STATUS_IN_PROGRESS)
 
-        note = comment.strip() or "Майстер розпочав нарізання дублікатів"
+        # Перевірка допустимості переходу згідно з бізнес-правилами BR-04 та BR-05
+        order.change_status(normalized_status)
+
+        promote_client_id: Optional[int] = None
+        if normalized_status == Order.STATUS_COMPLETED:
+            completed_before = self.db.count_completed_orders_for_client(order.client_id)
+            client = self.db.get_client_by_id(order.client_id)
+            if client and not client.is_regular and (completed_before + 1) >= 3:
+                promote_client_id = client.id
+
         self.db.update_order_status_with_log(
             order_id=order.id,
             old_status=old_status,
-            new_status=Order.STATUS_IN_PROGRESS,
-            comment=note,
+            new_status=normalized_status,
+            comment=comment.strip(),
+            promote_client_id=promote_client_id,
         )
-        total_minutes = key_type.estimated_minutes * order.quantity
-        return order, total_minutes
+        return order, (promote_client_id is not None)
 
     def update_order_parameters(
         self,
@@ -196,9 +214,7 @@ class WorkshopService:
         is_urgent: Optional[bool] = None,
         notes: Optional[str] = None,
     ) -> Tuple[Order, str]:
-        order = self.db.get_order_by_id(order_id)
-        if not order:
-            raise ValueError(f"Замовлення з ID={order_id} не знайдено.")
+        order = self._require_order(order_id)
         if order.status != Order.STATUS_NEW:
             raise ValueError(
                 f"Редагування дозволено лише для замовлень у статусі NEW (поточний: {order.status})."
@@ -223,9 +239,7 @@ class WorkshopService:
         return order, strategy.description()
 
     def delete_order(self, order_id: int) -> None:
-        order = self.db.get_order_by_id(order_id)
-        if not order:
-            raise ValueError(f"Замовлення з ID={order_id} не знайдено.")
+        order = self._require_order(order_id)
         if order.status not in {Order.STATUS_NEW, Order.STATUS_CANCELLED}:
             raise ValueError(
                 f"Неможливо видалити замовлення #{order_id} у статусі '{order.status}'. "
@@ -246,3 +260,10 @@ class WorkshopService:
         key_type = self.db.get_key_type_by_id(order.key_type_id)
         logs = self.db.get_order_logs(order.id)
         return order, client, key_type, logs
+
+    def get_order_history(self, order_id: int) -> List[OrderStatusLog]:
+        self._require_order(order_id)
+        return self.db.get_order_logs(order_id)
+
+    def get_statistics(self) -> Dict[str, object]:
+        return self.db.get_workshop_statistics()

@@ -1,9 +1,9 @@
 """
-Модуль доступу до бази даних SQLite.
+Модуль доступу до бази даних SQLite (Варіант № 20).
 """
 
 import sqlite3
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 from models import Client, KeyType, Order, OrderStatusLog, current_timestamp
 
@@ -69,7 +69,7 @@ class DatabaseManager:
                 """
             )
 
-    #  CRUD для клієнтів (clients) 
+    #  CRUD для клієнтів (clients)
 
     def add_client(self, client: Client) -> Client:
         sql = """
@@ -131,6 +131,11 @@ class DatabaseManager:
         with self._get_connection() as conn:
             cursor = conn.execute(sql, (client_id,))
             return cursor.rowcount > 0
+
+    def count_completed_orders_for_client(self, client_id: int) -> int:
+        sql = "SELECT COUNT(*) FROM orders WHERE client_id = ? AND status = ?"
+        with self._get_connection() as conn:
+            return conn.execute(sql, (client_id, Order.STATUS_COMPLETED)).fetchone()[0]
 
     #  CRUD для типів ключів (key_types) 
 
@@ -212,10 +217,9 @@ class DatabaseManager:
             cursor = conn.execute(sql, (key_type_id,))
             return cursor.rowcount > 0
 
-    #  CRUD та транзакції бізнес-процесу замовлень (orders, order_status_logs) 
+    #  CRUD, транзакції станів та статистика (orders, order_status_logs) 
 
     def add_order(self, order: Order, initial_comment: str = "Замовлення прийнято в роботу") -> Order:
-        """Транзакційно створює замовлення та перший запис у журналі статусів."""
         insert_order_sql = """
             INSERT INTO orders (client_id, key_type_id, quantity, is_urgent, status, total_price, created_at, notes)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -307,19 +311,27 @@ class DatabaseManager:
         old_status: str,
         new_status: str,
         comment: str = "",
+        promote_client_id: Optional[int] = None,
     ) -> None:
-        """Транзакційно оновлює статус замовлення та додає запис у order_status_logs."""
+        """
+        Транзакційно оновлює статус замовлення, додає запис у order_status_logs
+        та за потреби оновлює ознаку постійного клієнта в таблиці clients.
+        """
         update_order_sql = "UPDATE orders SET status = ? WHERE id = ?"
         insert_log_sql = """
             INSERT INTO order_status_logs (order_id, old_status, new_status, changed_at, comment)
             VALUES (?, ?, ?, ?, ?)
         """
+        promote_sql = "UPDATE clients SET is_regular = 1 WHERE id = ?"
+
         with self._get_connection() as conn:
             conn.execute(update_order_sql, (new_status, order_id))
             conn.execute(
                 insert_log_sql,
                 (order_id, old_status, new_status, current_timestamp(), comment),
             )
+            if promote_client_id is not None:
+                conn.execute(promote_sql, (promote_client_id,))
 
     def get_order_logs(self, order_id: int) -> List[OrderStatusLog]:
         sql = """
@@ -341,6 +353,25 @@ class DatabaseManager:
             )
             for row in rows
         ]
+
+    def get_workshop_statistics(self) -> Dict[str, object]:
+        """Повертає зведену статистику замовлень і виручки за виконаними роботами."""
+        with self._get_connection() as conn:
+            total_orders = conn.execute("SELECT COUNT(*) FROM orders").fetchone()[0]
+            revenue_row = conn.execute(
+                "SELECT COALESCE(SUM(total_price), 0.0) FROM orders WHERE status = ?",
+                (Order.STATUS_COMPLETED,),
+            ).fetchone()
+            status_rows = conn.execute(
+                "SELECT status, COUNT(*) as cnt FROM orders GROUP BY status"
+            ).fetchall()
+
+        by_status = {row["status"]: row["cnt"] for row in status_rows}
+        return {
+            "total_orders": total_orders,
+            "completed_revenue": round(float(revenue_row[0]), 2),
+            "by_status": by_status,
+        }
 
     def delete_order(self, order_id: int) -> bool:
         sql = "DELETE FROM orders WHERE id = ?"
